@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Receptionist · Twilio Webhooks Demo</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◎</span>
+      <div>
+        <strong>AI Receptionist</strong>
+        <span class="muted">Twilio SMS &amp; Voice webhooks demo</span>
+      </div>
+    </div>
+    <div class="tenant-switch" id="tenantSwitch" role="tablist" aria-label="Business"></div>
+    <div class="pills">
+      <span class="pill" id="pillTwilio">Twilio: …</span>
+      <span class="pill" id="pillAi">AI: …</span>
+      <span class="pill live" id="pillStream"><span class="dot"></span>Live</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="kpis" id="kpis"></section>
+
+    <section class="grid">
+      <!-- ── Phone simulator ─────────────────────────────────────────────── -->
+      <div class="card phone-card">
+        <div class="card-head">
+          <h2>Customer phone</h2>
+          <span class="muted small">Simulator: sends signed webhooks, just like Twilio</span>
+        </div>
+        <label class="field">
+          <span>Customer number</span>
+          <div class="row">
+            <input id="fromNumber" value="+15557770123" spellcheck="false" />
+            <button class="ghost" id="newNumber" title="New customer">New</button>
+          </div>
+        </label>
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="sms">Text message</button>
+          <button class="tab" data-tab="call">Phone call</button>
+        </div>
+
+        <div class="phone">
+          <div class="phone-top"><span id="phoneTitle">Messages</span><span class="muted small" id="dialed"></span></div>
+
+          <div class="pane" id="paneSms">
+            <div class="bubbles" id="smsThread"></div>
+            <div class="quick" id="smsQuick">
+              <button>Hi, can I book an appointment?</button>
+              <button>What are your hours?</button>
+              <button>How much does it cost?</button>
+              <button>STOP</button>
+            </div>
+            <form class="composer" id="smsForm">
+              <input id="smsInput" placeholder="Type a text message…" autocomplete="off" />
+              <button class="primary" type="submit">Send</button>
+            </form>
+          </div>
+
+          <div class="pane hidden" id="paneCall">
+            <div class="call-status" id="callStatus">Not in a call</div>
+            <div class="bubbles" id="callThread"></div>
+            <div class="call-actions" id="callIdle">
+              <button class="primary call" id="startCall">Call the business</button>
+            </div>
+            <div class="call-actions hidden" id="callDialing">
+              <span class="muted small">Ringing the owner's cell…</span>
+              <div class="row">
+                <button id="ownerAnswers">Owner answers</button>
+                <button class="warn" id="ownerMissed">Owner doesn't pick up</button>
+              </div>
+            </div>
+            <div class="hidden" id="callLive">
+              <div class="quick" id="callQuick">
+                <button>I'd like to book an appointment</button>
+                <button>The second one please, my name is Alex Kim</button>
+                <button>Do you take insurance?</button>
+                <button>Can I talk to a real person?</button>
+              </div>
+              <form class="composer" id="speakForm">
+                <input id="speakInput" placeholder="Say something (speech → text)…" autocomplete="off" />
+                <button class="primary" type="submit">Speak</button>
+              </form>
+              <div class="row end">
+                <label class="small muted check"><input type="checkbox" id="readAloud" checked /> Read replies aloud</label>
+                <button class="ghost" id="staySilent">Stay silent</button>
+                <button class="danger" id="hangUp">Hang up</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <details class="twiml">
+          <summary>Last webhook response (TwiML)</summary>
+          <pre id="lastTwiml">—</pre>
+        </details>
+      </div>
+
+      <!-- ── Live webhook feed ──────────────────────────────────────────── -->
+      <div class="card feed-card">
+        <div class="card-head">
+          <h2>Live event feed</h2>
+          <span class="muted small">Every webhook, AI decision and outbound message</span>
+        </div>
+        <ol class="feed" id="feed"></ol>
+      </div>
+
+      <!-- ── Business view ──────────────────────────────────────────────── -->
+      <div class="card biz-card">
+        <div class="card-head">
+          <h2 id="bizName">Business</h2>
+          <div class="mode-toggle" id="modeToggle" title="How incoming calls are handled">
+            <button data-mode="ai">AI answers</button>
+            <button data-mode="forward">Ring owner first</button>
+          </div>
+        </div>
+        <div class="tabs" role="tablist">
+          <button class="btab active" data-btab="appointments">Appointments</button>
+          <button class="btab" data-btab="calls">Calls</button>
+          <button class="btab" data-btab="contacts">Contacts</button>
+          <button class="btab" data-btab="setup">Setup</button>
+        </div>
+        <div class="bpane" id="bAppointments"></div>
+        <div class="bpane hidden" id="bCalls"></div>
+        <div class="bpane hidden" id="bContacts"></div>
+        <div class="bpane hidden" id="bSetup"></div>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
