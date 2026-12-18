@@ -27,9 +27,9 @@ export function slotLabel(id: string): string {
 }
 
 /** Open hourly slots over the next business days, starting tomorrow, minus anything booked. */
-export function openSlots(store: Store, tenant: Tenant, opts: { days?: number; limit?: number; at?: Date } = {}): Slot[] {
+export async function openSlots(store: Store, tenant: Tenant, opts: { days?: number; limit?: number; at?: Date } = {}): Promise<Slot[]> {
   const { days = 5, limit = 6, at = new Date() } = opts;
-  const booked = store.bookedSlots(tenant.id);
+  const booked = await store.bookedSlots(tenant.id);
   const [y, m, d] = localToday(tenant.timezone, at);
   const slots: Slot[] = [];
   let added = 0;
@@ -51,6 +51,6 @@ export function openSlots(store: Store, tenant: Tenant, opts: { days?: number; l
 }
 
 /** Whether a slot id is a real, currently open slot for this tenant (never trust the AI's choice blindly). */
-export function isOpenSlot(store: Store, tenant: Tenant, slotId: string, at = new Date()): boolean {
-  return openSlots(store, tenant, { limit: 1000, at }).some((s) => s.id === slotId);
+export async function isOpenSlot(store: Store, tenant: Tenant, slotId: string, at = new Date()): Promise<boolean> {
+  return (await openSlots(store, tenant, { limit: 1000, at })).some((s) => s.id === slotId);
 }

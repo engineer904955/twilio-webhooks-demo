@@ -13,6 +13,10 @@ const call = { sid: null, startedAt: 0, active: false, redirect: null };
 
 async function api(path, body) {
   const res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  if (res.status === 401) {
+    location.replace("/setup.html"); // no workspace yet: the tester must connect their keys first
+    return new Promise(() => {}); // page is navigating away; leave callers pending
+  }
   if (!res.ok) throw new Error(`${path}: ${res.status}`);
   return res.json();
 }
@@ -27,32 +31,46 @@ async function webhook(path, params) {
 const prettyXml = (xml) => xml.replace(/></g, ">\n<").replace(/^<\?xml[^>]*>\n?/, "");
 
 // ── loading & rendering ──────────────────────────────────────────────────────
-let reloadTimer;
-const scheduleReload = () => {
-  clearTimeout(reloadTimer);
-  reloadTimer = setTimeout(load, 120);
-};
-
-async function load() {
-  state = await api(`/api/state?tenant=${encodeURIComponent(tenantId)}`);
-  tenantId = state.tenant.id;
-  localStorage.setItem("tenant", tenantId);
-  renderHeader();
-  renderKpis();
-  renderSms();
-  renderBusiness();
-  if (!feedSeeded) renderFeed(state.events);
+// Polling (not a socket): on serverless hosting every request may hit a different instance,
+// so the database is the source of truth. ?since= makes an unchanged poll nearly free.
+let version = null;
+let loading = null;
+async function load(force = false) {
+  if (loading) return loading;
+  loading = (async () => {
+    const q = new URLSearchParams({ tenant: tenantId });
+    if (!force && version !== null) q.set("since", version);
+    const next = await api(`/api/state?${q}`);
+    if (next.unchanged) return;
+    state = next;
+    version = next.version;
+    tenantId = state.tenant.id;
+    localStorage.setItem("tenant", tenantId);
+    renderHeader();
+    renderKpis();
+    renderSms();
+    renderBusiness();
+    renderFeed(state.events);
+  })().finally(() => (loading = null));
+  return loading;
 }
 
 function renderHeader() {
-  const { system, tenants } = state;
-  $("#pillTwilio").textContent = system.twilio === "live" ? "Twilio: live number" : "Twilio: simulator";
-  $("#pillTwilio").className = "pill " + (system.twilio === "live" ? "on" : "sim");
-  $("#pillAi").textContent = system.ai === "claude" ? "AI: Claude Opus 5.5" : "AI: rules engine";
-  $("#pillAi").className = "pill " + (system.ai === "claude" ? "on" : "sim");
+  const { system, tenants, tenant } = state;
+  $("#pillTwilio").textContent = `Twilio ${system.twilioNumber}`;
+  $("#pillTwilio").title = `Account ${system.twilioAccount}`;
+  $("#pillTwilio").className = "pill " + (system.liveCalls ? "on" : "sim");
+  $("#pillAi").textContent = "AI: Claude Opus 5.5";
+  $("#pillAi").title = `Anthropic key ${system.anthropicKey}`;
+  $("#pillAi").className = "pill on";
   $("#tenantSwitch").innerHTML = tenants
-    .map((t) => `<button class="${t.id === tenantId ? "active" : ""}" data-id="${esc(t.id)}">${esc(t.name)}<span class="num">${esc(t.phone_number)}</span></button>`)
+    .map((t) => `<button class="${t.id === tenantId ? "active" : ""}" data-id="${esc(t.id)}">${esc(t.name)}<span class="num">${t.is_live ? `${esc(t.phone_number)} · your number` : "simulator only"}</span></button>`)
     .join("");
+  $("#banner").innerHTML = !system.liveCalls
+    ? `<div class="banner bad"><b>Real calls and texts aren't connected.</b> This server isn't on a public https URL, so Twilio can't reach it and your number was left unchanged. The simulator below still works.</div>`
+    : tenant.is_live
+      ? `<div class="banner info"><b>Live:</b> call or text <b>${esc(tenant.phone_number)}</b> from your phone and watch it happen here, or use the simulator on the left.${tenant.mode === "forward" && system.ownerPhone ? ` “Ring owner first” rings ${esc(system.ownerPhone)}; let it ring out to test missed-call text-back.` : ""}</div>`
+      : `<div class="banner info"><b>Simulator-only business.</b> Shows a second business on its own number (multi-tenant) with “Ring owner first” call handling. No real texts are sent.</div>`;
   $("#bizName").textContent = state.tenant.name;
   $("#dialed").textContent = `to ${state.tenant.phone_number}`;
   document.querySelectorAll("#modeToggle button").forEach((b) => b.classList.toggle("active", b.dataset.mode === state.tenant.mode));
@@ -135,14 +153,14 @@ function renderBusiness() {
 
   $("#bSetup").innerHTML = `<dl class="setup">
     <dt>Business</dt><dd>${esc(tenant.name)} · ${esc(tenant.profile.industry)} · ${esc(tenant.timezone)}</dd>
+    <dt>Answers</dt><dd>${tenant.is_live ? `Your Twilio number ${esc(tenant.phone_number)}` : `Simulator-only number ${esc(tenant.phone_number)}`}</dd>
     <dt>Open slots offered to customers</dt><dd>${state.slots.map((s) => esc(s.label)).join(" · ") || "—"}</dd>
-    <dt>Twilio number → “A message comes in” (POST)</dt><dd><code>${esc(system.webhooks.sms)}</code></dd>
-    <dt>Twilio number → “A call comes in” (POST)</dt><dd><code>${esc(system.webhooks.voice)}</code></dd>
-    <dt>Twilio number → “Call status changes” (POST)</dt><dd><code>${esc(system.webhooks.voiceStatus)}</code></dd>
-    <dt>Connect a real number</dt><dd><ol>
-      <li>Set <b>TWILIO_ACCOUNT_SID</b>, <b>TWILIO_AUTH_TOKEN</b>, <b>TWILIO_PHONE_NUMBER</b> and <b>PUBLIC_BASE_URL</b> in <b>.env</b></li>
-      <li>Run <b>npm run twilio:configure</b> to point the number at these URLs</li>
-      <li>Call or text the number from your phone and watch this dashboard</li></ol></dd>
+    <dt>Connected accounts</dt><dd>Twilio ${esc(system.twilioAccount)} · Anthropic ${esc(system.anthropicKey)}${system.ownerPhone ? ` · owner phone ${esc(system.ownerPhone)}` : ""}</dd>
+    <dt>Your number's webhooks (set automatically, POST)</dt><dd>
+      <div class="muted small">A message comes in</div><code>${esc(system.webhooks.sms)}</code>
+      <div class="muted small" style="margin-top:6px">A call comes in</div><code>${esc(system.webhooks.voice)}</code>
+      <div class="muted small" style="margin-top:6px">Call status changes</div><code>${esc(system.webhooks.voiceStatus)}</code></dd>
+    <dt>When you're done</dt><dd><b>Disconnect</b> (top right) restores your number's original webhooks and deletes all data stored for you.</dd>
   </dl>`;
 }
 
@@ -175,36 +193,31 @@ const FEED = {
   "compliance.opt_out": ["Opt-out", "bad", (d) => `${esc(d.phone)} replied STOP. All texts to this number are suppressed`],
   "compliance.opt_in": ["Opt-in", "out", (d) => `${esc(d.phone)} resubscribed`],
   "compliance.suppressed": ["Suppressed", "warn", (d) => `Did not text ${esc(d.to)} (${esc(d.reason)})`],
-  "owner.notified": ["Owner alert", "out", (d) => `→ ${esc(d.to)}: ${q(d.body)}`],
+  "owner.notified": ["Owner alert", "out", (d) => `→ ${esc(d.to)}${d.simulated ? " (simulated send)" : ""}: ${q(d.body)}`],
   "security.rejected": ["Blocked", "bad", (d) => `${esc(d.path)}: ${esc(d.reason)} (not from Twilio)`],
   "webhook.duplicate": ["Retry ignored", "warn", (d) => `Duplicate delivery ${esc(d.MessageSid)}, already processed`],
   "webhook.unknown_number": ["Unknown number", "warn", (d) => `${esc(d.To)} is not assigned to any business`],
   "tenant.mode_changed": ["Settings", "", (d) => `Call handling → ${d.mode === "ai" ? "AI answers every call" : "ring owner first, AI if missed"}`],
   "job.error": ["Error", "bad", (d) => esc(String(d.error).slice(0, 240))],
+  "workspace.created": ["Connected", "win", (d) => `Your number ${esc(d.number)} ${d.liveCalls ? "now points at this demo" : "was left unchanged (no public https URL)"}`],
 };
-let feedSeeded = false;
+let seenEventId = Infinity; // events newer than this animate in
 const feedItem = (e) => {
   const [label, tone, fmt] = FEED[e.type] || [e.type, "", (d) => esc(JSON.stringify(d))];
-  return `<li><time>${time(e.created_at)}</time><div><span class="tag ${tone}">${label}</span><div class="text">${fmt(e.data || {})}</div></div></li>`;
+  return `<li class="${e.id > seenEventId ? "new" : ""}"><time>${time(e.created_at)}</time><div><span class="tag ${tone}">${label}</span><div class="text">${fmt(e.data || {})}</div></div></li>`;
 };
 function renderFeed(events) {
-  feedSeeded = true;
-  const shown = events.filter((e) => e.type !== "webhook.simulated");
-  $("#feed").innerHTML = shown.length ? shown.map(feedItem).join("") : `<li class="empty" style="display:block">Waiting for webhooks…</li>`;
+  $("#feed").innerHTML = events.length ? events.map(feedItem).join("") : `<li class="empty" style="display:block">Waiting for webhooks… call or text your number, or use the simulator.</li>`;
+  seenEventId = events[0]?.id ?? 0;
 }
-function connectStream() {
-  const es = new EventSource("/api/stream");
-  es.onopen = () => $("#pillStream").classList.add("connected");
-  es.onerror = () => $("#pillStream").classList.remove("connected");
-  es.onmessage = (msg) => {
-    const e = JSON.parse(msg.data);
-    if (e.tenant_id && e.tenant_id !== tenantId) return;
-    if (e.type !== "webhook.simulated") {
-      $("#feed .empty")?.remove();
-      $("#feed").insertAdjacentHTML("afterbegin", feedItem(e));
-    }
-    scheduleReload();
-  };
+async function poll() {
+  try {
+    if (!document.hidden) await load();
+    $("#pillStream").classList.add("connected");
+  } catch {
+    $("#pillStream").classList.remove("connected");
+  }
+  setTimeout(poll, awaitingSms || call.active ? 700 : 2000);
 }
 
 // ── SMS simulator ────────────────────────────────────────────────────────────
@@ -212,7 +225,7 @@ async function sendSms(text) {
   if (!text.trim()) return;
   awaitingSms = !/^\s*(stop|start|unstop|help)\s*$/i.test(text);
   await webhook("/webhooks/sms", { MessageSid: "SM" + hex(16), From: $("#fromNumber").value.trim(), To: state.tenant.phone_number, Body: text, NumMedia: "0" });
-  await load();
+  await load(true);
 }
 
 // ── Call simulator ───────────────────────────────────────────────────────────
@@ -300,15 +313,15 @@ $("#tenantSwitch").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || b.dataset.id === tenantId) return;
   tenantId = b.dataset.id;
-  feedSeeded = false;
   prevStats = {};
-  load();
+  seenEventId = Infinity;
+  load(true);
 });
 $("#modeToggle").addEventListener("click", async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
-  await api(`/api/tenants/${tenantId}/mode`, { mode: b.dataset.mode });
-  load();
+  await api(`/api/tenants/${encodeURIComponent(tenantId)}/mode`, { mode: b.dataset.mode });
+  load(true);
 });
 document.querySelectorAll(".tab").forEach((t) =>
   t.addEventListener("click", () => {
@@ -367,4 +380,11 @@ document.addEventListener("click", (e) => {
   if (code) navigator.clipboard?.writeText(code.textContent);
 });
 
-load().then(connectStream);
+$("#disconnect").addEventListener("click", async () => {
+  if (!confirm("Disconnect? Your number's original webhooks will be restored and all demo data stored for you will be deleted.")) return;
+  const r = await api("/api/disconnect", {});
+  alert(r.restored ? `Done. ${r.number} is back to its original settings.` : `Your data was deleted, but restoring ${r.number}'s webhooks failed. Please reset them in the Twilio Console.`);
+  location.replace("/setup.html");
+});
+
+load(true).then(poll);

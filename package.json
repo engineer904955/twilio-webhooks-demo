@@ -1,28 +1,31 @@
 {
   "name": "twilio-webhooks-demo",
   "version": "1.0.0",
-  "description": "Multi-tenant AI receptionist on Twilio SMS & Voice webhooks: missed-call text-back, two-way AI SMS, appointment booking, call summaries, CRM.",
+  "description": "Multi-tenant AI receptionist on Twilio SMS & Voice webhooks. Testers bring their own Twilio + Anthropic keys. Deploys to Vercel.",
   "type": "module",
   "private": true,
   "engines": {
-    "node": ">=22.18"
+    "node": "24.x"
   },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning src/server.ts",
-    "dev": "node --disable-warning=ExperimentalWarning --watch src/server.ts",
-    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts",
-    "typecheck": "tsc",
-    "twilio:configure": "node --disable-warning=ExperimentalWarning scripts/configure-twilio.ts"
+    "start": "node src/start.ts",
+    "dev": "node --watch src/start.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc"
   },
   "license": "UNLICENSED",
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
+    "@electric-sql/pglite": "^0.6.3",
+    "@vercel/functions": "^4.0.4",
     "express": "^5.3.0",
-    "twilio": "^6.4.1",
-    "@anthropic-ai/sdk": "^1.22.0"
+    "pg": "^8.23.1",
+    "twilio": "^6.4.1"
   },
   "devDependencies": {
-    "typescript": "^7.1.2",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.12"
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.1.2"
   }
 }

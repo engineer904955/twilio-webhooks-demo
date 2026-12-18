@@ -1,6 +1,6 @@
 import { readFileSync, existsSync } from "node:fs";
 
-// Minimal .env loader so the demo has zero config tooling.
+// Minimal .env loader for local runs (Vercel injects env vars itself).
 if (existsSync(".env")) {
   for (const line of readFileSync(".env", "utf8").split("\n")) {
     const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
@@ -8,45 +8,45 @@ if (existsSync(".env")) {
   }
 }
 
-const env = (k: string, d = "") => (process.env[k] ?? d).trim();
+const env = (k: string) => (process.env[k] ?? "").trim();
 
-export type AiMode = "claude" | "rules";
-
+/**
+ * Server-level settings only. Tester credentials (Twilio, Anthropic) are NOT configured here:
+ * each tester enters their own on the setup screen, and they're stored encrypted per workspace.
+ */
 export interface Config {
   port: number;
+  /** Postgres connection string (Neon via Vercel Storage). Empty = embedded Postgres (local only). */
+  databaseUrl: string;
+  /** Encrypts testers' API keys at rest. */
+  appSecret: string;
+  /** Optional: testers must enter this code to create a workspace. */
+  accessCode: string;
+  /** Optional override for the public origin; normally taken from the request. */
   publicBaseUrl: string;
-  dashboardPassword: string;
-  twilio: {
-    accountSid: string;
-    /** Used to validate X-Twilio-Signature. Falls back to a local secret in simulator mode. */
-    authToken: string;
-    phoneNumber: string;
-    /** true when real credentials exist: outbound SMS goes through Twilio's REST API. */
-    live: boolean;
-  };
-  ownerPhone: string;
-  aiMode: AiMode;
-  dbPath: string;
+  onVercel: boolean;
+  /** Embedded Postgres location for local runs: a directory, or "memory://" for tests. */
+  localDbPath: string;
 }
 
 export function loadConfig(overrides: Partial<Config> = {}): Config {
-  const accountSid = env("TWILIO_ACCOUNT_SID");
-  const authToken = env("TWILIO_AUTH_TOKEN");
-  const aiSetting = env("AI_MODE", "auto");
-  const port = Number(env("PORT", "3000"));
+  const onVercel = Boolean(env("VERCEL"));
   return {
-    port,
-    publicBaseUrl: env("PUBLIC_BASE_URL", `http://localhost:${port}`).replace(/\/$/, ""),
-    dashboardPassword: env("DASHBOARD_PASSWORD"),
-    twilio: {
-      accountSid,
-      authToken: authToken || "simulator-local-secret",
-      phoneNumber: env("TWILIO_PHONE_NUMBER", "+15550100001"),
-      live: Boolean(accountSid && authToken),
-    },
-    ownerPhone: env("OWNER_PHONE"),
-    aiMode: aiSetting === "auto" ? (env("ANTHROPIC_API_KEY") ? "claude" : "rules") : (aiSetting as AiMode),
-    dbPath: env("DB_PATH", "data/demo.db"),
+    port: Number(env("PORT") || 3000),
+    databaseUrl: env("DATABASE_URL") || env("POSTGRES_URL"),
+    appSecret: env("APP_SECRET") || (onVercel ? "" : "local-dev-secret-do-not-use-in-production"),
+    accessCode: env("ACCESS_CODE"),
+    publicBaseUrl: env("PUBLIC_BASE_URL").replace(/\/$/, ""),
+    onVercel,
+    localDbPath: env("LOCAL_DB_PATH") || "data/pglite",
     ...overrides,
   };
+}
+
+/** Problems that stop the server from accepting testers; shown on the setup screen. */
+export function configProblems(c: Config): string[] {
+  const problems: string[] = [];
+  if (c.onVercel && !c.databaseUrl) problems.push("No database: in Vercel, open Storage → create a Neon Postgres database and connect it to this project (it sets DATABASE_URL), then redeploy.");
+  if (!c.appSecret || c.appSecret.length < 32) problems.push("APP_SECRET is missing or shorter than 32 characters: add it in Vercel → Settings → Environment Variables, then redeploy.");
+  return problems;
 }

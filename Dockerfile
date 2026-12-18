@@ -7,4 +7,5 @@ COPY src ./src
 COPY public ./public
 EXPOSE 3000
 VOLUME ["/app/data"]
-CMD ["node", "--disable-warning=ExperimentalWarning", "src/server.ts"]
+# Set DATABASE_URL for Postgres, or the embedded database is stored in /app/data. APP_SECRET is required.
+CMD ["node", "src/start.ts"]

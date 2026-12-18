@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Connect your accounts · AI Receptionist demo</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body class="setup-page">
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◎</span>
+      <div>
+        <strong>AI Receptionist</strong>
+        <span class="muted">Twilio SMS &amp; Voice webhooks demo</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="setup-main">
+    <section class="setup-intro">
+      <h1>Connect your accounts to start testing</h1>
+      <p class="muted">This demo runs on <b>your own</b> Twilio number and Anthropic API key, so you can call and text it from your phone and see every webhook, AI decision and booking live.</p>
+      <ol class="steps">
+        <li><b>Enter your keys.</b> Each one is checked against Twilio and Anthropic before anything is saved.</li>
+        <li><b>Your number gets connected.</b> Its SMS and voice webhooks are pointed at this demo. The original settings are saved.</li>
+        <li><b>Test.</b> Call or text the number, or use the in-browser simulator.</li>
+        <li><b>Disconnect when done.</b> The original webhooks are restored and everything stored for you is deleted.</li>
+      </ol>
+      <div class="note">
+        <b>How your keys are handled</b>
+        <ul>
+          <li>Encrypted at rest (AES-256-GCM); never sent back to the browser.</li>
+          <li>Used only for this demo: verifying webhooks, sending texts, calling Claude.</li>
+          <li>Tip: use a Twilio sub-account or a spare number, and an Anthropic key with a spend limit.</li>
+        </ul>
+      </div>
+    </section>
+
+    <form class="card setup-form" id="setupForm" novalidate>
+      <div class="banner bad hidden" id="serverProblems"></div>
+
+      <fieldset id="accessCodeSet" class="hidden">
+        <legend>Access</legend>
+        <label class="field"><span>Access code</span><input name="accessCode" autocomplete="off" /><em data-err="accessCode"></em></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Anthropic (Claude)</legend>
+        <label class="field">
+          <span>API key <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Get one</a></span>
+          <input name="anthropicKey" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false" required />
+          <em data-err="anthropicKey"></em>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Twilio</legend>
+        <label class="field">
+          <span>Account SID <a href="https://console.twilio.com/" target="_blank" rel="noopener">Twilio Console → Account info</a></span>
+          <input name="twilioAccountSid" placeholder="AC…" autocomplete="off" spellcheck="false" required />
+          <em data-err="twilioAccountSid"></em>
+        </label>
+        <label class="field">
+          <span>Auth Token</span>
+          <input name="twilioAuthToken" type="password" placeholder="32 characters" autocomplete="off" spellcheck="false" required />
+          <em data-err="twilioAuthToken"></em>
+        </label>
+        <label class="field">
+          <span>Twilio phone number (voice + SMS)</span>
+          <input name="twilioPhoneNumber" placeholder="+15551234567" autocomplete="off" required />
+          <em data-err="twilioPhoneNumber"></em>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>You</legend>
+        <label class="field">
+          <span>Your mobile number <i class="muted">(optional)</i></span>
+          <input name="ownerPhone" placeholder="+15559876543" autocomplete="off" />
+          <small class="muted">Plays the business owner: receives call alerts and rings first in “Ring owner first” mode. On a Twilio trial account it must be a verified number.</small>
+          <em data-err="ownerPhone"></em>
+        </label>
+      </fieldset>
+
+      <label class="consent">
+        <input type="checkbox" name="consent" />
+        <span>Point this number's SMS and voice webhooks at this demo. The current settings are saved and restored when I disconnect.</span>
+      </label>
+      <em data-err="consent"></em>
+
+      <div class="banner bad hidden" id="formError"></div>
+      <button class="primary big" type="submit" id="submit">Verify keys &amp; start testing</button>
+      <p class="muted small center">Checking keys takes a few seconds.</p>
+    </form>
+  </main>
+  <script src="/setup.js" type="module"></script>
+</body>
+</html>

@@ -20,11 +20,13 @@
     <div class="pills">
       <span class="pill" id="pillTwilio">Twilio: …</span>
       <span class="pill" id="pillAi">AI: …</span>
-      <span class="pill live" id="pillStream"><span class="dot"></span>Live</span>
+      <span class="pill live" id="pillStream" title="Dashboard refreshes automatically"><span class="dot"></span>Auto-refresh</span>
+      <button class="ghost" id="disconnect" title="Restore your number's webhooks and delete your demo data">Disconnect</button>
     </div>
   </header>
 
   <main>
+    <div id="banner"></div>
     <section class="kpis" id="kpis"></section>
 
     <section class="grid">
@@ -32,7 +34,7 @@
       <div class="card phone-card">
         <div class="card-head">
           <h2>Customer phone</h2>
-          <span class="muted small">Simulator: sends signed webhooks, just like Twilio</span>
+          <span class="muted small">Simulator: signed webhooks, just like Twilio. Simulated customers never get real texts.</span>
         </div>
         <label class="field">
           <span>Customer number</span>

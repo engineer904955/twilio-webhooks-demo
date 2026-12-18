@@ -1,85 +1,89 @@
-import { Router, type RequestHandler } from "express";
-import { timingSafeEqual } from "node:crypto";
-import type { Deps } from "../server.ts";
-import type { FeedEvent } from "../events.ts";
-import { signPayload } from "../twilio.ts";
+import { Router } from "express";
+import type { Services } from "../context.ts";
+import { workspaceContext } from "../context.ts";
+import type { Workspace } from "../db.ts";
+import { decrypt, mask } from "../crypto.ts";
 import { openSlots } from "../scheduling.ts";
+import { originOf, signPayload } from "../twilio.ts";
+import { requireSession } from "./setup.ts";
 
-/** HTTP Basic auth for the dashboard and simulator when DASHBOARD_PASSWORD is set. */
-export function dashboardAuth(password: string): RequestHandler {
-  return (req, res, next) => {
-    if (!password) return next();
-    const [, encoded = ""] = (req.header("authorization") ?? "").split(" ");
-    const supplied = Buffer.from(Buffer.from(encoded, "base64").toString().split(":").slice(1).join(":"));
-    const expected = Buffer.from(password);
-    if (supplied.length === expected.length && timingSafeEqual(supplied, expected)) return next();
-    res.set("WWW-Authenticate", 'Basic realm="Twilio demo dashboard"').sendStatus(401);
-  };
-}
-
-export function apiRoutes({ config, store, bus, messenger, receptionist }: Deps): Router {
+/** Dashboard + simulator API. Everything here is scoped to the tester's own workspace. */
+export function apiRoutes(s: Services): Router {
   const router = Router();
+  router.use("/api/state", requireSession(s));
+  router.use("/api/tenants", requireSession(s));
+  router.use("/api/simulate", requireSession(s));
 
-  router.get("/api/state", (req, res) => {
-    const tenants = store.tenants();
-    const tenant = store.tenant(String(req.query.tenant ?? "")) ?? tenants[0];
+  /** Dashboard state. With ?since=<event id>, answers {unchanged: true} when nothing happened (cheap polling). */
+  router.get("/api/state", async (req, res) => {
+    const ws = res.locals.ws as Workspace;
+    const latest = await s.store.latestEventId(ws.id);
+    if (req.query.since !== undefined && Number(req.query.since) === latest) return res.json({ unchanged: true, version: latest });
+    await s.store.touchWorkspace(ws.id);
+
+    const tenants = await s.store.tenants(ws.id);
+    const tenant = tenants.find((t) => t.id === req.query.tenant) ?? tenants[0];
+    const hooks = `${ws.origin}/w/${ws.id}/webhooks`;
+    const [stats, slots, conversations, calls, appointments, events] = await Promise.all([
+      s.store.stats(tenant.id),
+      openSlots(s.store, tenant),
+      s.store.conversations(tenant.id),
+      s.store.calls(tenant.id),
+      s.store.appointments(tenant.id),
+      s.store.events(ws.id, tenant.id, 150),
+    ]);
     res.json({
+      version: latest,
       system: {
-        twilio: messenger.live ? "live" : "simulator",
-        ai: receptionist.engine,
-        publicBaseUrl: config.publicBaseUrl,
-        webhooks: {
-          sms: `${config.publicBaseUrl}/webhooks/sms`,
-          voice: `${config.publicBaseUrl}/webhooks/voice`,
-          voiceStatus: `${config.publicBaseUrl}/webhooks/voice/status`,
-        },
+        ai: "claude",
+        anthropicKey: mask(decrypt(s.config.appSecret, ws.anthropic_key_enc)),
+        twilioAccount: mask(ws.twilio_account_sid),
+        twilioNumber: ws.twilio_phone_number,
+        ownerPhone: ws.owner_phone,
+        liveCalls: ws.origin.startsWith("https://"),
+        webhooks: { sms: `${hooks}/sms`, voice: `${hooks}/voice`, voiceStatus: `${hooks}/voice/status` },
       },
-      tenants: tenants.map(({ id, name, phone_number, mode }) => ({ id, name, phone_number, mode })),
+      tenants: tenants.map(({ id, name, phone_number, mode, is_live }) => ({ id, name, phone_number, mode, is_live })),
       tenant,
-      stats: store.stats(tenant.id),
-      slots: openSlots(store, tenant),
-      conversations: store.conversations(tenant.id),
-      calls: store.calls(tenant.id),
-      appointments: store.appointments(tenant.id),
-      events: store.events(tenant.id, 150),
+      stats,
+      slots,
+      conversations,
+      calls,
+      appointments,
+      events,
     });
   });
 
-  router.post("/api/tenants/:id/mode", (req, res) => {
+  router.post("/api/tenants/:id/mode", async (req, res) => {
+    const ws = res.locals.ws as Workspace;
     const mode = req.body?.mode;
-    if (!store.tenant(req.params.id) || (mode !== "ai" && mode !== "forward")) return res.sendStatus(400);
-    store.setTenantMode(req.params.id, mode);
-    bus.publish(req.params.id, "tenant.mode_changed", { mode });
+    const tenant = await s.store.tenant(ws.id, req.params.id);
+    if (!tenant || (mode !== "ai" && mode !== "forward")) return res.sendStatus(400);
+    await s.store.setTenantMode(ws.id, tenant.id, mode);
+    await s.store.addEvent(ws.id, tenant.id, "tenant.mode_changed", { mode });
     res.json({ ok: true });
   });
 
-  /** Live feed for the dashboard (Server-Sent Events). */
-  router.get("/api/stream", (req, res) => {
-    res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive", "X-Accel-Buffering": "no" });
-    res.flushHeaders();
-    const onEvent = (e: FeedEvent) => res.write(`data: ${JSON.stringify(e)}\n\n`);
-    const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
-    bus.on("event", onEvent);
-    req.on("close", () => {
-      clearInterval(ping);
-      bus.off("event", onEvent);
-    });
-  });
-
   /**
-   * Simulator: sends a webhook to this server exactly as Twilio would, signed with the
-   * auth token, so it passes through the same signature check and handlers as real traffic.
+   * Simulator: delivers a webhook to this deployment exactly as Twilio would, signed with the
+   * tester's own auth token, so it runs through the same signature check and handlers as real traffic.
    */
   router.post("/api/simulate", async (req, res) => {
-    const { path, params } = req.body as { path: string; params: Record<string, string> };
-    if (typeof path !== "string" || !path.startsWith("/webhooks/") || typeof params !== "object") return res.sendStatus(400);
+    const ws = res.locals.ws as Workspace;
+    const { path, params } = (req.body ?? {}) as { path?: unknown; params?: unknown };
+    const prefix = `/w/${ws.id}`;
+    if (typeof path !== "string" || typeof params !== "object" || params === null) return res.sendStatus(400);
+    const full = path.startsWith(`${prefix}/webhooks/`) ? path : path.startsWith("/webhooks/") ? prefix + path : null;
+    if (!full) return res.sendStatus(400);
+
     const clean = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)]));
-    const response = await fetch(`http://127.0.0.1:${req.socket.localPort}${path}`, {
+    const url = originOf(req, s.config) + full;
+    const ctx = workspaceContext(s, ws);
+    const response = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Twilio-Signature": signPayload(config, path, clean) },
+      headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Twilio-Signature": signPayload(ctx.creds.authToken, url, clean), "X-Demo-Simulated": "1" },
       body: new URLSearchParams(clean),
     });
-    bus.publish(null, "webhook.simulated", { path, status: response.status });
     res.json({ status: response.status, contentType: response.headers.get("content-type"), body: await response.text() });
   });
 

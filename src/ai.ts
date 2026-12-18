@@ -123,8 +123,12 @@ function validateDecision(raw: unknown): Decision {
 
 export class ClaudeBrain implements Brain {
   readonly name = "claude" as const;
-  private client = new Anthropic();
+  private client: Anthropic;
   private model = "claude-opus-5-5";
+  /** Each tester's own key: the server holds no Anthropic credentials of its own. */
+  constructor(apiKey: string) {
+    this.client = new Anthropic({ apiKey });
+  }
 
   private async structured(system: string, user: string, schema: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
     const response = await this.client.beta.messages.create(

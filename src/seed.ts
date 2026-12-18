@@ -1,16 +1,23 @@
-import type { Config } from "./config.ts";
-import type { Store, Tenant } from "./db.ts";
+import type { Store, Tenant, Workspace } from "./db.ts";
 
-/** Two demo businesses on two numbers: shows per-number tenant routing and data isolation. */
-export function seedTenants(store: Store, config: Config): Tenant[] {
+/** Simulator-only number for the second demo business (fictional 555-01xx range). */
+export const SIMULATED_NUMBER = "+15550100002";
+
+/**
+ * Two demo businesses per workspace: one answers the tester's real Twilio number,
+ * the other a simulator-only number. Shows per-number routing and tenant isolation.
+ */
+export async function seedTenants(store: Store, ws: Workspace): Promise<Tenant[]> {
   const tenants: Tenant[] = [
     {
-      id: "bright-smile",
+      id: `${ws.id}.bright-smile`,
+      workspace_id: ws.id,
       name: "Bright Smile Dental",
-      phone_number: config.twilio.phoneNumber,
+      phone_number: ws.twilio_phone_number,
+      is_live: true,
       timezone: "America/New_York",
       mode: "ai",
-      owner_phone: config.ownerPhone,
+      owner_phone: ws.owner_phone,
       profile: {
         industry: "dental clinic",
         greeting: "Thanks for calling Bright Smile Dental. This is Ava, the virtual receptionist. How can I help you today?",
@@ -29,9 +36,11 @@ export function seedTenants(store: Store, config: Config): Tenant[] {
       },
     },
     {
-      id: "apex-plumbing",
+      id: `${ws.id}.apex-plumbing`,
+      workspace_id: ws.id,
       name: "Apex Plumbing & Heating",
-      phone_number: "+15550100002",
+      phone_number: SIMULATED_NUMBER,
+      is_live: false,
       timezone: "America/Chicago",
       mode: "forward",
       owner_phone: "+15550109999",
@@ -53,6 +62,6 @@ export function seedTenants(store: Store, config: Config): Tenant[] {
       },
     },
   ];
-  for (const t of tenants) store.upsertTenant(t);
+  for (const t of tenants) await store.upsertTenant(t);
   return tenants;
 }

@@ -1,73 +1,70 @@
-import express, { type RequestHandler } from "express";
+import express from "express";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { loadConfig, type Config } from "./config.ts";
+import { configProblems, loadConfig, type Config } from "./config.ts";
 import { Store } from "./db.ts";
-import { EventBus } from "./events.ts";
 import { Jobs } from "./jobs.ts";
-import { Messenger, verifyTwilioSignature } from "./twilio.ts";
-import { ClaudeBrain, RulesBrain, type Brain } from "./ai.ts";
-import { Receptionist } from "./receptionist.ts";
-import { seedTenants } from "./seed.ts";
-import { smsRoutes } from "./routes/sms.ts";
-import { voiceRoutes } from "./routes/voice.ts";
-import { apiRoutes, dashboardAuth } from "./routes/api.ts";
-
-export interface Deps {
-  config: Config;
-  store: Store;
-  bus: EventBus;
-  jobs: Jobs;
-  messenger: Messenger;
-  receptionist: Receptionist;
-  verify: RequestHandler;
-}
+import { realGateways, type Gateways } from "./gateways.ts";
+import type { Services } from "./context.ts";
+import { webhookRoutes } from "./routes/webhooks.ts";
+import { setupRoutes } from "./routes/setup.ts";
+import { apiRoutes } from "./routes/api.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp(opts: { config?: Config; brain?: Brain } = {}) {
+/**
+ * Builds the app. The database connects lazily on the first request, so importing this
+ * module has no side effects (Vercel imports it to get the default export).
+ */
+export function createApp(opts: { config?: Config; gateways?: Gateways } = {}) {
   const config = opts.config ?? loadConfig();
-  const store = new Store(config.dbPath);
-  seedTenants(store, config);
-  const bus = new EventBus(store);
-  const jobs = new Jobs((key, err) => bus.publish(null, "job.error", { key, error: String(err instanceof Error ? err.stack : err) }));
-  const brain = opts.brain ?? (config.aiMode === "claude" ? new ClaudeBrain() : new RulesBrain());
-  const deps: Deps = {
-    config,
-    store,
-    bus,
-    jobs,
-    messenger: new Messenger(config),
-    receptionist: new Receptionist(store, bus, brain),
-    verify: verifyTwilioSignature(config, bus),
+  let ready: Promise<Services> | null = null;
+  const services = (): Promise<Services> => {
+    ready ??= Store.open(config)
+      .then((store) => {
+        const jobs: Jobs = new Jobs((key, err) => console.error(`[job ${key}]`, err));
+        return { config, store, jobs, gateways: opts.gateways ?? realGateways };
+      })
+      .catch((err) => {
+        ready = null; // let the next request retry (e.g. database was still provisioning)
+        throw err;
+      });
+    return ready;
   };
 
   const app = express();
-  app.set("trust proxy", true);
+  app.set("trust proxy", true); // Vercel / tunnels: real protocol + host come from X-Forwarded-*
   app.disable("x-powered-by");
+  app.use("/api", express.json({ limit: "64kb" }));
+
   app.get("/healthz", (_req, res) => res.json({ ok: true }));
-
-  // Twilio posts form-encoded bodies. Webhooks are protected by signature, not by the dashboard password.
-  app.use("/webhooks", express.urlencoded({ extended: false, limit: "64kb" }));
-  app.use(smsRoutes(deps), voiceRoutes(deps));
-
-  const auth = dashboardAuth(config.dashboardPassword);
-  app.use("/api", auth, express.json({ limit: "64kb" }));
-  app.use(apiRoutes(deps));
-  app.use(auth, express.static(path.join(here, "..", "public")));
-
-  return { app, ...deps };
-}
-
-if (import.meta.main) {
-  const { app, config, messenger, receptionist, jobs } = createApp();
-  const server = app.listen(config.port, () => {
-    console.log(`\n  Twilio webhooks demo → http://localhost:${config.port}`);
-    console.log(`  Twilio: ${messenger.live ? "LIVE (real SMS will be sent)" : "simulator (outbound SMS logged, not sent)"}`);
-    console.log(`  AI:     ${receptionist.engine === "claude" ? "Claude (claude-opus-5-5)" : "rules engine (set ANTHROPIC_API_KEY for Claude)"}`);
-    console.log(`  Public: ${config.publicBaseUrl}\n`);
+  app.get("/api/setup/status", (_req, res) => {
+    res.json({ problems: configProblems(config), accessCodeRequired: Boolean(config.accessCode) });
   });
-  const shutdown = () => server.close(() => jobs.idle().then(() => process.exit(0)));
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+
+  // Routes are built once services exist; until then requests wait for the database.
+  let routes: express.Router | null = null;
+  app.use(async (req, res, next) => {
+    try {
+      const s = await services();
+      routes ??= express.Router().use(setupRoutes(s), apiRoutes(s)).use("/w/:ws/webhooks", webhookRoutes(s));
+    } catch (err) {
+      console.error(err);
+      res.status(503).json({ error: "server_not_ready", problems: configProblems(config), detail: String(err instanceof Error ? err.message : err) });
+      return;
+    }
+    routes(req, res, next);
+  });
+
+  // Local runs serve the dashboard; on Vercel, public/ is served by the CDN instead.
+  app.use(express.static(path.join(here, "..", "public")));
+
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error(err);
+    if (!res.headersSent) res.status(500).json({ error: "internal_error" });
+  });
+
+  return { app, config, services };
 }
+
+export default createApp().app;
