@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { createApp } from "../src/server.ts";
-import { loadConfig, type Config } from "../src/config.ts";
+import { findDatabaseUrl, loadConfig, type Config } from "../src/config.ts";
 import type { Services } from "../src/context.ts";
 import { decrypt } from "../src/crypto.ts";
 import { signPayload, fakeSid } from "../src/twilio.ts";
@@ -385,4 +385,12 @@ test("name extraction ignores everyday phrases", async () => {
   assert.equal(await nameFor("my name is maria lopez"), "Maria Lopez");
   assert.equal(await nameFor("this is urgent, my pipe burst"), null);
   assert.equal(await nameFor("I'm looking for a cleaning"), null);
+});
+
+test("finds the database URL even when Vercel adds a prefix", () => {
+  assert.equal(findDatabaseUrl({ DATABASE_URL: "a", POSTGRES_URL: "b" }), "a");
+  assert.equal(findDatabaseUrl({ POSTGRES_URL: "b" }), "b");
+  assert.equal(findDatabaseUrl({ STORAGE_DATABASE_URL_UNPOOLED: "direct", STORAGE_DATABASE_URL: "pooled", STORAGE_POSTGRES_URL: "pg" }), "pooled");
+  assert.equal(findDatabaseUrl({ NEON_POSTGRES_URL: "pg", NEON_POSTGRES_URL_NON_POOLING: "direct" }), "pg");
+  assert.equal(findDatabaseUrl({ DATABASE_URL_UNPOOLED: "direct" }), "");
 });
